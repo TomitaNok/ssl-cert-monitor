@@ -33,7 +33,7 @@ jobs:
             
             echo "Remaining: $DAYS_LEFT days"
 
-            if [ $DAYS_LEFT -lt 30 ]; then
+            if [ $DAYS_LEFT -lt 300 ]; then
               # jqを使ってGoogle ChatのCard V2形式のJSONを生成
               PAYLOAD=$(jq -n --arg target "$TARGET" --arg days "$DAYS_LEFT" '{
                 "cardsV2": [
