@@ -1,0 +1,73 @@
+name: TLS/SSL Certificate Check
+
+on:
+  schedule:
+    # 毎日 日本時間 午前9:00 (UTC 00:00) に自動実行
+    - cron: '0 0 * * *'
+  # 手動でテスト実行するためのボタンを表示
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Multiple Expirations
+        env:
+          TARGETS: ${{ secrets.TARGET_URLS }}
+          WEBHOOK: ${{ secrets.GOOGLE_CHAT_WEBHOOK_URL }} # Secret名をGoogle Chat用に変更
+        run: |
+          for TARGET in $TARGETS; do
+            echo "========================================"
+            echo "Checking: $TARGET"
+            
+            END_DATE_STR=$(echo | openssl s_client -servername $TARGET -connect $TARGET:443 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
+            
+            if [ -z "$END_DATE_STR" ]; then
+              echo "⚠️ Error: Could not retrieve certificate for $TARGET"
+              continue
+            fi
+            
+            END_DATE=$(date -d "$END_DATE_STR" +%s)
+            NOW=$(date +%s)
+            DAYS_LEFT=$(( (END_DATE - NOW) / 86400 ))
+            
+            echo "Remaining: $DAYS_LEFT days"
+
+            if [ $DAYS_LEFT -lt 30 ]; then
+              # jqを使ってGoogle ChatのCard V2形式のJSONを生成
+              PAYLOAD=$(jq -n --arg target "$TARGET" --arg days "$DAYS_LEFT" '{
+                "cardsV2": [
+                  {
+                    "cardId": "cert-alert",
+                    "card": {
+                      "header": {
+                        "title": "TLS/SSL証明書 期限切れ警告 ⚠️",
+                        "subtitle": "ドメインの更新準備をお願いします"
+                      },
+                      "sections": [
+                        {
+                          "widgets": [
+                            {
+                              "decoratedText": {
+                                "topLabel": "監視対象",
+                                "text": "<b>\($target)</b>"
+                              }
+                            },
+                            {
+                              "decoratedText": {
+                                "topLabel": "有効期限まで",
+                                "text": "<font color=\"#ff0000\"><b>あと \($days) 日</b></font>"
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }')
+              
+              # Webhookに送信
+              curl -s -X POST -H 'Content-Type: application/json; charset=UTF-8' -d "$PAYLOAD" "$WEBHOOK" > /dev/null
+            fi
+          done
